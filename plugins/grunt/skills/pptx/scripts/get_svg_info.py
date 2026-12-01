@@ -24,8 +24,9 @@ Output (JSON to stdout):
         "file_size": 12345
     }
 
-Dimensions are reported in points. Absolute SVG units and viewBox fallbacks
-use the same conversion as PowerPoint placement (one CSS pixel = 0.75 points).
+Dimensions are reported in points, as PowerPoint placement reads them. A size
+without a unit is points, as Grunt writes it, and so is a viewBox that stands in
+for a missing side. Absolute units convert (one CSS pixel = 0.75 points).
 """
 
 import argparse

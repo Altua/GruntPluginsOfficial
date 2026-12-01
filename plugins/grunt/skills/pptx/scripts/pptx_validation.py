@@ -52,36 +52,42 @@ def validate_ppt_svg(svg_bytes):
     return root
 
 
-def svg_viewport(root):
-    """Return physical viewport in CSS px, respecting SVG absolute units and viewBox fallback."""
-    units = {"": 1, "px": 1, "pt": 96 / 72, "in": 96, "cm": 96 / 2.54, "mm": 96 / 25.4, "pc": 16}
-
-    def length(value):
-        match = re.fullmatch(r"\s*([+]?\d*\.?\d+(?:[eE][+-]?\d+)?)\s*(px|pt|in|cm|mm|pc)?\s*", value or "")
-        return float(match[1]) * units[match[2] or ""] if match else None
-
-    width, height = length(root.get("width")), length(root.get("height"))
-    if width is None or height is None:
-        try:
-            viewbox = [float(v) for v in re.split(r"[\s,]+", (root.get("viewBox") or "").strip())]
-        except ValueError:
-            viewbox = []
-        if len(viewbox) != 4:
-            raise ValueError("SVG needs absolute width/height or a valid viewBox for slide sizing.")
-        ratio = viewbox[2] / viewbox[3] if viewbox[3] > 0 else 0
-        if ratio <= 0:
-            raise ValueError("SVG viewBox dimensions must be positive.")
-        width, height = (height * ratio, height) if height is not None else (
-            (width, width / ratio) if width is not None else (viewbox[2], viewbox[3]))
-    if not all(math.isfinite(v) and v > 0 for v in (width, height)):
-        raise ValueError("SVG dimensions must be finite and positive.")
-    return width, height
+# A Grunt SVG states its size in points: with the unit, or without one from a service that predates it.
+_POINTS_PER_UNIT = {"": 1.0, "pt": 1.0, "px": 0.75, "in": 72.0, "cm": 72 / 2.54, "mm": 72 / 25.4, "pc": 12.0}
+_LENGTH = re.compile(r"\s*\+?(\d*\.?\d+(?:[eE][+-]?\d+)?)\s*(pt|px|in|cm|mm|pc)?\s*")
 
 
 def svg_dimensions_points(root):
-    """Use the same physical viewport for metadata and PowerPoint placement."""
-    width, height = svg_viewport(root)
-    return width * 72 / 96, height * 72 / 96
+    """Width and height of a Grunt SVG in points; one of them is one slide point. A number without a unit is
+    points, as Grunt writes it, and pt, px, in, cm, mm and pc convert. A missing or relative side comes from
+    the viewBox's aspect ratio. The pptx and slides helpers both size an SVG with this."""
+    def points(value):
+        match = _LENGTH.fullmatch(value or "")
+        return float(match.group(1)) * _POINTS_PER_UNIT[match.group(2) or ""] if match else None
+
+    def usable(value):
+        return value is not None and math.isfinite(value) and value > 0
+
+    width, height = points(root.get("width")), points(root.get("height"))
+    if usable(width) and usable(height):
+        return width, height
+    try:
+        box = [float(value) for value in re.split(r"[\s,]+", (root.get("viewBox") or "").strip())]
+    except ValueError:
+        box = []
+    if len(box) != 4 or not (usable(box[2]) and usable(box[3])):
+        raise ValueError("SVG needs absolute width/height or a valid viewBox for slide sizing.")
+    if usable(width):
+        return width, width * box[3] / box[2]
+    if usable(height):
+        return height * box[2] / box[3], height
+    return box[2], box[3]
+
+
+def svg_viewport(root):
+    """The same size in CSS px, 96 to the inch."""
+    width, height = svg_dimensions_points(root)
+    return width * 96 / 72, height * 96 / 72
 
 
 def fit_placement(root, left, top, width, height, fit="contain"):
@@ -128,34 +134,82 @@ def validate_native_placement(document):
         raise ValueError("Native placement must contain at least one object.")
     keys = set()
     for number, item in enumerate(objects, 1):
-        where = f"Native object {number}"
-        if not isinstance(item, dict):
-            raise ValueError(f"{where} is not a JSON object.")
-        key = item.get("pageObjectKey")
-        if not isinstance(key, str) or not GUID.match(key) or key.lower() in keys:
-            raise ValueError(f"{where}: pageObjectKey must be a unique GUID.")
-        keys.add(key.lower())
-        if not isinstance(item.get("objectType"), str) or not item["objectType"].strip():
-            raise ValueError(f"{where}: objectType must be a non-empty string.")
-        if not isinstance(item.get("svg"), str):
-            raise ValueError(f"{where}: svg must be a string.")
-        try:
-            validate_ppt_svg(item["svg"].encode("utf-8"))
-        except UnicodeEncodeError:
-            raise ValueError(f"{where}: svg is not valid UTF-8 text.") from None
-        except ValueError as error:
-            raise ValueError(f"{where}: {error}") from None
-        bounds = item.get("svgBounds")
-        if (not isinstance(bounds, dict) or not all(
-                isinstance(bounds.get(name), (int, float)) and not isinstance(bounds[name], bool)
-                and math.isfinite(bounds[name]) for name in NATIVE_BOUNDS)
-                or min(bounds["width"], bounds["height"]) <= 0):
-            raise ValueError(f"{where}: svgBounds needs finite x and y and a positive width and height, in points.")
-        if not _is_base64(item.get("pageObjectBase64")):
-            raise ValueError(f"{where}: pageObjectBase64 must be non-empty base64.")
-        for name in NATIVE_OPTIONAL_PAYLOADS:
-            if item.get(name) is not None and not _is_base64(item[name]):
-                raise ValueError(f"{where}: {name} must be non-empty base64 when present.")
+        _validate_native_object(f"Native object {number}", item, keys)
+    return objects
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _validate_native_object(where, item, keys):
+    """One object of a native placement: its key (added to `keys`), type, drawing, rectangle and payloads."""
+    if not isinstance(item, dict):
+        raise ValueError(f"{where} is not a JSON object.")
+    key = item.get("pageObjectKey")
+    if not isinstance(key, str) or not GUID.match(key) or key.lower() in keys:
+        raise ValueError(f"{where}: pageObjectKey must be a unique GUID.")
+    keys.add(key.lower())
+    if not isinstance(item.get("objectType"), str) or not item["objectType"].strip():
+        raise ValueError(f"{where}: objectType must be a non-empty string.")
+    if not isinstance(item.get("svg"), str):
+        raise ValueError(f"{where}: svg must be a string.")
+    try:
+        validate_ppt_svg(item["svg"].encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError(f"{where}: svg is not valid UTF-8 text.") from None
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from None
+    bounds = item.get("svgBounds")
+    if (not isinstance(bounds, dict) or not all(_is_number(bounds.get(name)) for name in NATIVE_BOUNDS)
+            or min(bounds["width"], bounds["height"]) <= 0):
+        raise ValueError(f"{where}: svgBounds needs finite x and y and a positive width and height, in points.")
+    if not _is_base64(item.get("pageObjectBase64")):
+        raise ValueError(f"{where}: pageObjectBase64 must be non-empty base64.")
+    for name in NATIVE_OPTIONAL_PAYLOADS:
+        if item.get(name) is not None and not _is_base64(item[name]):
+            raise ValueError(f"{where}: {name} must be non-empty base64 when present.")
+
+
+AGENDA_KINDS = ("chapter", "tableOfContents")
+DECK_FINGERPRINT = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def validate_agenda_placement(document):
+    """Check an agenda placement (what create_agenda_placement's link serves) and return its objects.
+
+    An agenda placement is a deck's whole Grunt agenda: one object per agenda slide, each drawn for the deck's
+    slide order when the placement was made. Errors never quote values: the payloads hold the chapter titles.
+    Unknown fields are ignored so a newer server's response stays readable.
+    """
+    if (not isinstance(document, dict) or type(document.get("schemaVersion")) is not int
+            or document["schemaVersion"] != 1 or document.get("kind") != "agenda"):
+        raise ValueError("Agenda placement must be schemaVersion 1 of kind agenda.")
+    deck = document.get("deck")
+    if (not isinstance(deck, dict) or type(deck.get("slideCount")) is not int or deck["slideCount"] < 1
+            or not all(_is_number(deck.get(name)) and deck[name] > 0 for name in ("slideWidth", "slideHeight"))):
+        raise ValueError("Agenda placement deck needs a slideCount and a slideWidth and slideHeight in points.")
+    fingerprint = deck.get("fingerprint")
+    if fingerprint is not None and (not isinstance(fingerprint, str) or not DECK_FINGERPRINT.match(fingerprint)):
+        raise ValueError("Agenda placement deck fingerprint must be 64 lowercase hex characters when present.")
+    objects = document.get("objects")
+    if not isinstance(objects, list) or not objects:
+        raise ValueError("Agenda placement must contain at least one object.")
+    keys, slides = set(), set()
+    for number, item in enumerate(objects, 1):
+        where = f"Agenda object {number}"
+        _validate_native_object(where, item, keys)
+        slide = item.get("slideNumber")
+        if type(slide) is not int or not 1 <= slide <= deck["slideCount"] or slide in slides:
+            raise ValueError(f"{where}: slideNumber must be a slide of the deck that no other agenda object is on.")
+        slides.add(slide)
+        if item.get("kind") not in AGENDA_KINDS:
+            raise ValueError(f"{where}: kind must be chapter or tableOfContents.")
+        if item.get("number") is not None and not isinstance(item["number"], str):
+            raise ValueError(f"{where}: number must be text when present.")
+        # Grunt cannot draw an agenda object without the agenda master, which travels in its resources.
+        if not _is_base64(item.get("resourcesBase64")):
+            raise ValueError(f"{where}: resourcesBase64 must be non-empty base64.")
     return objects
 
 

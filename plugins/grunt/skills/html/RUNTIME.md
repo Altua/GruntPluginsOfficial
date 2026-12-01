@@ -16,7 +16,8 @@ node "<skill-dir>/scripts/report.mjs" view-copy output.html view-copy.html
 node "<skill-dir>/scripts/report.mjs" detach output.html detached.html
 ```
 
-Node 22.22 or newer is required; the CLI is bundled and needs no `npm install`.
+Node 22.22 or newer is required; the CLI is bundled with its dependencies
+(`scripts/vendor/`) and needs no `npm install`.
 
 `report.json` contains `template` (path relative to the working directory),
 `bindings`, `placements`, and `config`; see SKILL.md for a complete
@@ -24,7 +25,8 @@ example. Author source uses empty `<figure data-grunt-slot="prices"></figure>`
 slots. A binding contains `assetId`, a concrete 64-character `commit`,
 `view: {source, linkId}`, and `policy: "pinned" | "notify"`. A placement contains
 `bindingId`, `render: {width, height}`, and `alt`. Multiple placements can share
-one binding; intentionally historical versions use separate bindings.
+one binding; intentionally historical versions use separate bindings. Optional
+`themes` names the pages the charts are drawn for; see Light and dark pages.
 
 Optional placement `controls: {edit: true, refresh: true}` selects the
 object actions. Each flag defaults to `true` when omitted; use `false` to suppress
@@ -33,6 +35,12 @@ the manifest. These options survive updates, saving and regeneration. They do
 not change the binding's `policy`: use `pinned` for no automatic startup requests.
 `checkForUpdates` remains a legacy alias for `refresh`; use `refresh` in new
 reports. If both flags are present, `refresh` takes precedence.
+
+Optional placement `fit` says what happens in a slot narrower than the render.
+`"zoom"`, the default, shrinks the chart to the slot, type included. `"scroll"`
+keeps the chart at its render width and scrolls it sideways inside the slot; the
+slot needs a width of its own, as a block element or a grid or flex item with
+`min-width: 0` has. A tooltip of a scrolling placement stays inside the slot.
 
 Use the permanent `assetUrl` from the MCP handoff. The assembler fetches its
 manifest and follows `links.svg.href` unchanged. `config` explicitly lists trusted
@@ -115,7 +123,69 @@ Keep the toolbar clear of important labels and marks. A crowded chart can reserv
 space above its SVG with `.grunt-chart-frame { padding-block-start: 64px; }` in
 document CSS; verify wrapped controls at the narrowest intended width.
 
+## Light and dark pages
+
+`themes: {light?, dark?}` in `report.json` names the pages the charts are drawn
+for. Each theme has `background` (`#RRGGBB`, the color behind the chart) and
+optional `colors` with all ten theme colors: `text1`, `background1`, `text2`,
+`background2`, `accent1` to `accent6`. A placement may carry
+`background: {light?, dark?}` when it sits on another surface than the rest.
+
+For every placement and theme the assembler requests the manifest with
+`pageBackground` and, with `colors`, `themeColors`, and follows `links.svg`
+unchanged, and `links.export` for an interactive placement. Grunt draws for that
+page without saving anything:
+automatic text, axis and line colors contrast with the background, and series
+without a color of their own take the theme colors. A color fixed on an element
+is the same in every drawing. The SVG root states the page it was drawn for
+(`data-grunt-page-background`, `data-grunt-theme-colors`); a snapshot is accepted
+only when that matches the request, so a service that predates these parameters
+stops assembly with a message instead of yielding a second light drawing. All
+drawings of a binding come from one commit and are adopted together; an update or
+`regenerate` restages every theme, and view and detached copies keep them all.
+
+A themed placement is `<div data-grunt-placement>` holding one
+`<div data-grunt-theme-render="light|dark">` per theme. Which one shows is
+decided in CSS that the report carries, so it is right before the runtime runs
+and with scripts off:
+
+| Root attribute `data-grunt-theme` | Shown on screen |
+| --- | --- |
+| absent | the drawing for the system setting (`prefers-color-scheme`) |
+| `light` or `dark` | that drawing |
+
+Print shows the light drawing. The rules only hide, with `!important`, so author
+CSS that sets `display` on these elements cannot show both. With two themes the
+runtime sets the attribute to the reader's stored choice for this report, else
+to the system setting, follows the system setting while there is no choice, and
+adds a **Dark mode** toggle to the report toolbar. The choice is kept in
+`localStorage` under the report ID where the browser allows it. With one theme
+there is one drawing, shown always and printed as it is, the attribute states
+that theme, and there is no toggle; a report without themes has no attribute.
+In a two-theme report author CSS follows the same switch:
+
+```css
+:root { --paper: #FFFFFF; }
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-grunt-theme="light"]) { --paper: #0F2233; }
+}
+@media screen { :root[data-grunt-theme="dark"] { --paper: #0F2233; } }
+```
+
+The interaction layer belongs to the visible drawing and moves with the theme; a
+selection does not carry over. Each `data-grunt-theme-render` element states
+whether its background is dark (`data-grunt-paper="dark"` or `"light"`, from the
+color's luminance) and defines `--grunt-page-background`, which
+`--grunt-interaction-surface` falls back to. On dark paper the built-in defaults
+are a light selection outline (#E6EEF2) and a light tooltip (#F4F7F9 with
+#0F2233 text, #4A6072 muted, #C9D6DF border); under `data-grunt-theme="dark"`
+the report's controls are dark. A token the report sets wins in either theme,
+so set it per theme in the blocks above.
+
 ## Hover, tooltips and selection
+
+The hit target of a small point and the marker drawn over a point keep their
+size on screen however far the chart is zoomed: about 13 px and 4 to 8 px.
 
 Set `"interaction": true` on a placement to retain the renderer's interaction data
 with that snapshot. The assembler then requests the manifest with the documented
@@ -134,7 +204,8 @@ The runtime mounts one interaction layer per interactive placement as sibling
 elements that mirror the composed object viewports; the retained SVG is not
 mutated and series colors stay untouched. Hover is transient. Click, Enter or a
 touch tap selects persistently; the same target toggles, Escape or an outside click
-clears. Pointer tooltips track the pointer and flip at viewport edges; pinned and
+clears. Pointer tooltips track the pointer and flip at the edges of the viewport
+and of a box that clips the chart, such as a slot that scrolls; pinned and
 keyboard tooltips anchor to the selected marks. The tooltip uses `textContent`
 only: a header, labeled values and a swatch when the series color is explicitly
 known. It never samples SVG pixels or invents a series color. Cell formats retain
@@ -184,8 +255,11 @@ Theme through CSS custom properties on any ancestor (defaults in parentheses):
 `--grunt-interaction-accent` (optional shared override), `--grunt-interaction-hover`
 (#D97B2F) and `--grunt-interaction-selection` (#0A3C47). Each state falls back to
 the shared accent when it is supplied. `--grunt-interaction-surface`
-(#FFFFFF), `--grunt-tooltip-background` (#0F2233), `--grunt-tooltip-color`
+(the theme's background, else #FFFFFF), `--grunt-tooltip-background` (#0F2233), `--grunt-tooltip-color`
 (#FFFFFF), `--grunt-tooltip-muted` (#B7C7D4), `--grunt-tooltip-border` (#314759).
+Under an ancestor with `data-grunt-paper="dark"` the selection and tooltip
+defaults are the dark-paper ones listed in Light and dark pages; a standalone
+host can set that attribute itself.
 
 Hosts that render composed Grunt SVG themselves can use the standalone build
 (`dist/grunt-interaction.js` exposes `GruntInteraction`, `dist/grunt-interaction.mjs`
@@ -235,7 +309,9 @@ data responses while assembling),
 depth 100, 128 KiB manifest, 20-second bounded streamed requests,
 24 requests per minute (excess requests wait) and one active refresh job. Render
 dimensions are at most 4000 px per side and 8 million pixels in total. Offline SVG bytes are stable;
-pixel appearance can still depend on fonts/browser.
+pixel appearance can still depend on fonts/browser. A theme adds one drawing per
+placement: every drawing counts toward these limits, and assembling or updating
+a placement makes its requests once per theme.
 
 ## Validation and release boundaries
 
