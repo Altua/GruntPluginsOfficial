@@ -1,8 +1,9 @@
 # Packaged workflow of the html skill
 
 The skill includes its matching browser runtimes (`dist/`) and a bundled CLI
-(`scripts/report.mjs`). Use Node 22.22 or newer; no checkout or `npm install` is
-needed. Keep `dist/` beside `scripts/`.
+(`scripts/report.mjs`, with its dependencies in `scripts/vendor/`). Use Node 22.22
+or newer; no checkout or `npm install` is needed. Keep `dist/` beside `scripts/`,
+and `scripts/vendor/` inside it.
 
 Run the CLI by its absolute path from the report's working directory, quoting the
 path in case it contains spaces. `<skill-dir>` stands for the absolute path of
