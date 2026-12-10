@@ -78,6 +78,18 @@ def size_of(attributes):
 
 
 class SvgSizeTests(unittest.TestCase):
+    def test_the_pptx_helpers_read_the_same_size(self):
+        slides_svg.svg_size(ET.fromstring('<svg xmlns="http://www.w3.org/2000/svg"/>'))  # puts the pptx scripts on the path
+        import pptx_validation
+        for attributes in ('width="831.75" height="360"', 'width="831.75pt" height="360pt"',
+                           'width="1109px" height="480px"', 'viewBox="0 0 831.75 360"',
+                           'width="831.75pt" viewBox="0 0 1109 480"'):
+            root = ET.fromstring(f'<svg xmlns="http://www.w3.org/2000/svg" {attributes}/>')
+            with self.subTest(attributes=attributes):
+                self.assertEqual(slides_svg.svg_size(root), (831.75, 360.0))
+                self.assertEqual(pptx_validation.svg_dimensions_points(root), (831.75, 360.0))
+                self.assertEqual(pptx_validation.svg_viewport(root), (1109.0, 480.0))
+
     def test_unitless_lengths_are_grunt_points(self):
         self.assertEqual(size_of('width="831.75" height="360"'), (831.75, 360.0))
 

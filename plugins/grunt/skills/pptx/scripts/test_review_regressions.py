@@ -35,7 +35,8 @@ class ExportRegressionTests(unittest.TestCase):
         cases = [
             ('width="8in" height="360pt"', (576, 360)),
             ('width="9.6e2px" height="12.7cm"', (720, 360)),
-            ('viewBox="0,0,960,480"', (720, 360)),
+            ('width="720" height="360"', (720, 360)),
+            ('viewBox="0,0,720,360"', (720, 360)),
             ('width="720pt" viewBox="0 0 960 480"', (720, 360)),
         ]
         for parser in (download_chart.parse_svg_metadata, get_svg_info.parse_svg_metadata,

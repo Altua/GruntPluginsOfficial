@@ -707,6 +707,10 @@ function objectModel(interaction, objectIndex) {
   navigation.sort((a, b) => a.x - b.x || a.y - b.y);
   return { object, component, pointLike, grouped, categories, navigation };
 }
+var POINT_HIT_PX = 13;
+var GUIDE_RADIUS_PX = [4, 8];
+var pointHitPad = (rect2, unitsPerPx) => Math.max(0, (POINT_HIT_PX * unitsPerPx - Math.min(rect2.width, rect2.height)) / 2);
+var guideRadius = (rect2, unitsPerPx) => Math.max(GUIDE_RADIUS_PX[0] * unitsPerPx, Math.min(GUIDE_RADIUS_PX[1] * unitsPerPx, Math.max(rect2.width, rect2.height) / 2));
 
 // src/interaction.mjs
 var SVG_NS = "http://www.w3.org/2000/svg";
@@ -724,7 +728,7 @@ var THEME_VARIABLES = Object.freeze({
 var INTERACTION_STYLE = [
   ".grunt-interactive{position:relative}",
   ".grunt-interaction-layer{position:absolute;overflow:visible;outline:none;user-select:none;-webkit-user-select:none;pointer-events:none;",
-  "--grunt-ia-hover:var(--grunt-interaction-hover,var(--grunt-interaction-accent,#D97B2F));--grunt-ia-selection:var(--grunt-interaction-selection,var(--grunt-interaction-accent,#0A3C47));--grunt-ia-surface:var(--grunt-interaction-surface,#FFFFFF)}",
+  "--grunt-ia-hover:var(--grunt-interaction-hover,var(--grunt-interaction-accent,#D97B2F));--grunt-ia-selection:var(--grunt-interaction-selection,var(--grunt-interaction-accent,#0A3C47));--grunt-ia-surface:var(--grunt-interaction-surface,var(--grunt-page-background,#FFFFFF))}",
   ".grunt-interaction-layer:focus-visible{outline:2px solid var(--grunt-ia-hover);outline-offset:2px}",
   ".grunt-interaction-object{overflow:visible}",
   ".grunt-hit{fill:#000;fill-opacity:0;stroke:none;pointer-events:none}",
@@ -751,6 +755,11 @@ var INTERACTION_STYLE = [
   ".grunt-tooltip-label{flex:1 1 auto;min-width:0;color:var(--grunt-tooltip-muted,#B7C7D4);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
   ".grunt-tooltip-value{flex:none;font-weight:600;font-variant-numeric:tabular-nums}",
   ".grunt-tooltip-empty{font-weight:400;color:var(--grunt-tooltip-muted,#B7C7D4)}",
+  // Defaults on dark paper, where the light-paper selection and tooltip colors disappear. :where keeps
+  // the specificity of the rules above, so a token the host sets wins exactly as it does on light paper.
+  ":where([data-grunt-paper=dark]) .grunt-interaction-layer{--grunt-ia-selection:var(--grunt-interaction-selection,var(--grunt-interaction-accent,#E6EEF2))}",
+  ":where([data-grunt-paper=dark]) .grunt-tooltip{background:var(--grunt-tooltip-background,#F4F7F9);color:var(--grunt-tooltip-color,#0F2233);border-color:var(--grunt-tooltip-border,#C9D6DF)}",
+  ":where([data-grunt-paper=dark]) :is(.grunt-tooltip-sub,.grunt-tooltip-label,.grunt-tooltip-empty){color:var(--grunt-tooltip-muted,#4A6072)}",
   "@media(forced-colors:active){.grunt-hit-hover,.grunt-hit-selected,.grunt-guide-line,.grunt-guide-point,.grunt-series-band{stroke:Highlight;forced-color-adjust:none}.grunt-tooltip{border:1px solid CanvasText;background:Canvas;color:CanvasText}.grunt-tooltip-label,.grunt-tooltip-sub{color:CanvasText}}",
   "@media print{.grunt-interaction-layer,.grunt-tooltip{display:none!important}}"
 ].join("");
@@ -862,7 +871,7 @@ function mountInteraction({ container, svg, interaction, interactionOptions, lab
         let hit = containsRegion(r, p.x, p.y);
         if (isDumbbellRelationship(r, model.component)) continue;
         if (!hit && model.pointLike[ri] && !r.sector && !r.polygon) {
-          const pad = Math.max(0, (10 - Math.min(r.rect.width, r.rect.height)) / 2);
+          const pad = pointHitPad(r.rect, 1 / Math.hypot(matrix.a, matrix.b));
           hit = containsRegion({ rect: { x: r.rect.x - pad, y: r.rect.y - pad, width: r.rect.width + 2 * pad, height: r.rect.height + 2 * pad } }, p.x, p.y);
         }
         if (hit) return model.grouped[ri] ? { type: "category", object: o, category: r.categoryIndex } : { type: "region", object: o, region: ri };
@@ -884,6 +893,10 @@ function mountInteraction({ container, svg, interaction, interactionOptions, lab
     if (color && /^#[0-9a-fA-F]{8}$/.test(color)) color = `#${color.slice(3)}${color.slice(1, 3)}`;
     return color;
   }
+  const unitsPerPx = (o) => {
+    const m = inners[o].getScreenCTM();
+    return m ? 1 / Math.hypot(m.a, m.b) : 0.75;
+  };
   function drawCategory(t, state) {
     const model = models[t.object], layer = layers[t.object], cat = model.categories.find((c) => c.categoryIndex === t.category);
     if (!cat) return;
@@ -891,7 +904,7 @@ function mountInteraction({ container, svg, interaction, interactionOptions, lab
     model.object.regions.forEach((r, i) => {
       if (r.kind !== "datum" || r.categoryIndex !== t.category) return;
       if (model.pointLike[i] && !r.polygon) {
-        const point = svgEl(doc, "circle", { class: `grunt-guide-point grunt-guide-${state}`, cx: r.rect.x + r.rect.width / 2, cy: r.rect.y + r.rect.height / 2, r: Math.max(3, Math.min(6, Math.max(r.rect.width, r.rect.height) / 2)) });
+        const point = svgEl(doc, "circle", { class: `grunt-guide-point grunt-guide-${state}`, cx: r.rect.x + r.rect.width / 2, cy: r.rect.y + r.rect.height / 2, r: guideRadius(r.rect, unitsPerPx(t.object)) });
         const color = rowColor(t.object, { seriesIndex: r.seriesIndex });
         if (color) point.style.fill = color;
         layer.append(point);
@@ -942,7 +955,7 @@ function mountInteraction({ container, svg, interaction, interactionOptions, lab
         }
       }
     }
-    if (model.pointLike[t.region] && !r.sector && !r.polygon) layers[t.object].append(svgEl(doc, "circle", { class: `grunt-guide-point grunt-guide-${state}`, cx: r.rect.x + r.rect.width / 2, cy: r.rect.y + r.rect.height / 2, r: Math.max(3, Math.max(r.rect.width, r.rect.height) / 2) }));
+    if (model.pointLike[t.region] && !r.sector && !r.polygon) layers[t.object].append(svgEl(doc, "circle", { class: `grunt-guide-point grunt-guide-${state}`, cx: r.rect.x + r.rect.width / 2, cy: r.rect.y + r.rect.height / 2, r: guideRadius(r.rect, unitsPerPx(t.object)) }));
     else option?.classList.add(`grunt-hit-${state}`);
   }
   function paint() {
@@ -963,17 +976,34 @@ function mountInteraction({ container, svg, interaction, interactionOptions, lab
     const top = Math.min(...marks.map((m) => m.top)), bottom = Math.max(...marks.map((m) => m.bottom));
     return { left: b.left + b.width / 2 - 1, width: 2, top, bottom, height: bottom - top };
   }
+  function visibleBox() {
+    const box = { left: 8, top: 8, right: win.innerWidth - 8, bottom: win.innerHeight - 8 };
+    for (let el = container; el && el !== doc.body; el = el.parentElement) {
+      const { overflowX, overflowY } = win.getComputedStyle(el);
+      if (overflowX === "visible" && overflowY === "visible" || !el.clientWidth) continue;
+      const r = el.getBoundingClientRect(), left = r.left + el.clientLeft, top = r.top + el.clientTop;
+      if (overflowX !== "visible") {
+        box.left = Math.max(box.left, left);
+        box.right = Math.min(box.right, left + el.clientWidth);
+      }
+      if (overflowY !== "visible") {
+        box.top = Math.max(box.top, top);
+        box.bottom = Math.min(box.bottom, top + el.clientHeight);
+      }
+    }
+    return box;
+  }
   function position(t) {
-    const anchor = anchorRect(t), c = container.getBoundingClientRect(), w = tooltip.offsetWidth, h = tooltip.offsetHeight, gap = 12;
+    const anchor = anchorRect(t), c = container.getBoundingClientRect(), box = visibleBox(), w = tooltip.offsetWidth, h = tooltip.offsetHeight, gap = 12;
     let left = hover && pointer ? pointer.x + 16 : anchor.left + anchor.width / 2 - w / 2;
-    if (hover && pointer && left + w > win.innerWidth - 8) left = pointer.x - w - 16;
-    left = Math.max(8, Math.min(left, win.innerWidth - w - 8));
+    if (hover && pointer && left + w > box.right) left = pointer.x - w - 16;
+    left = Math.max(box.left, Math.min(left, box.right - w));
     let top = hover && pointer ? pointer.y + 16 : anchor.top - h - gap;
-    if (hover && pointer && top + h > win.innerHeight - 8) top = pointer.y - h - 16;
-    if (top < 8) top = anchor.bottom + gap;
-    if (top + h > win.innerHeight - 8) top = Math.max(8, win.innerHeight - h - 8);
-    tooltip.style.left = `${left - c.left - container.clientLeft}px`;
-    tooltip.style.top = `${top - c.top - container.clientTop}px`;
+    if (hover && pointer && top + h > box.bottom) top = pointer.y - h - 16;
+    if (top < box.top) top = anchor.bottom + gap;
+    if (top + h > box.bottom) top = Math.max(box.top, box.bottom - h);
+    tooltip.style.left = `${left - c.left - container.clientLeft + container.scrollLeft}px`;
+    tooltip.style.top = `${top - c.top - container.clientTop + container.scrollTop}px`;
   }
   function showTooltip() {
     const t = hover ?? active ?? selected;
@@ -1050,8 +1080,8 @@ function mountInteraction({ container, svg, interaction, interactionOptions, lab
   function layout() {
     if (destroyed) return;
     const r = svg.getBoundingClientRect(), c = container.getBoundingClientRect();
-    overlay.style.left = `${r.left - c.left - container.clientLeft}px`;
-    overlay.style.top = `${r.top - c.top - container.clientTop}px`;
+    overlay.style.left = `${r.left - c.left - container.clientLeft + container.scrollLeft}px`;
+    overlay.style.top = `${r.top - c.top - container.clientTop + container.scrollTop}px`;
     overlay.style.width = `${r.width}px`;
     overlay.style.height = `${r.height}px`;
     if (!tooltip.hidden) position(hover ?? active ?? selected);

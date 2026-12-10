@@ -92,6 +92,15 @@ the chart at the intended size so labels, ticks, legends and mark spacing adapt.
 Do not enlarge a compact chart for an expanded view either: request a separate
 detail render.
 
+**Units.** Grunt lays a chart out in points, and a page shows one point as 4/3
+CSS px: an 800 × 450 px request is a 600 × 337.5 pt layout. Labels, lines and
+margins are set in points and keep their size whatever the box. A default label
+is 11 pt, about 15 px on the page, in a 340 px chart as in a 1,040 px one. So a
+smaller box is a tighter chart with the same type, never a smaller copy: look at
+a small render for wrapped labels and a crowded legend before you use it. When
+the manifest has them, `layoutPt` is the box in points that a request was laid
+out in, and `ownSizePt` is the size the chart was made for.
+
 **Responsive reports.** The runtime fits each SVG to its slot width, so a wide
 render on a phone becomes unreadably small. Give each breakpoint its own slot and
 placement that share the same binding, and show one per breakpoint:
@@ -106,10 +115,13 @@ placement that share the same binding, and show one per breakpoint:
 @media (max-width: 760px) { .wide { display: none; } .narrow { display: block; } }
 ```
 
-Dense tables may need a readable native width inside a horizontal scroll
-container rather than tiny type: wrap the slot in `<div style="overflow-x:auto">`,
-give the slot `min-width` equal to its render width, and set `min-width: 0` on
-grid or flex items that contain it so the page itself does not scroll sideways.
+A placement can scroll sideways instead of shrinking, which suits a dense table
+better than tiny type: give it `"fit": "scroll"`, and it stays at its render
+width inside its slot. The slot needs a width of its own for that: a block
+element, or a grid or flex item with `min-width: 0`. A slot that shrinks to its
+content has nothing to scroll in. The default, `"fit": "zoom"`, shrinks the
+chart to the slot.
+
 Check narrow renders for colliding data labels; when labels collide, use a
 separate asset with fewer labels or another orientation for the narrow layout.
 
@@ -201,13 +213,88 @@ paced, so a report with several charts takes a few seconds per placement. It
 refuses to overwrite an existing output.
 
 Use `"interaction": true` on placements for hover tooltips, category guides and
-click/keyboard/touch selection. The assembler follows the manifest's `links.export`
+click/keyboard/touch selection; without it, or with `false`, the placement is a
+static picture. The assembler follows the manifest's `links.export`
 and `links.data` unchanged for the same commit after requesting
 `interaction=data-elements` on the source manifest. The saved file retains
 validated geometry and values for offline use. Values come from the renderer's
 data; gaps stay gaps. If this capability is unavailable, report that limitation
 and produce an explicitly static placement rather than inventing geometry from
 the SVG.
+
+## Light and dark pages
+
+A Grunt chart is drawn for one page. Its text, axes and lines are chosen to
+contrast with that page's background, series without a color of their own take
+the page's theme colors, and the SVG itself is transparent. A chart drawn for a
+white page is therefore unreadable on a dark one, and CSS cannot repair it.
+Declare the pages the report has in `themes`, beside `bindings` and `placements`,
+and the assembler asks Grunt for one drawing of every chart for each:
+
+```json
+"themes": {
+  "light": { "background": "#FFFFFF" },
+  "dark": {
+    "background": "#0F2233",
+    "colors": {
+      "text1": "#F2F5F7", "background1": "#0F2233", "text2": "#C9D6DF", "background2": "#1B3145",
+      "accent1": "#7FD1C7", "accent2": "#F2A65A", "accent3": "#9BB8F0",
+      "accent4": "#E87D7D", "accent5": "#C5A3E8", "accent6": "#F2D974"
+    }
+  }
+}
+```
+
+Declare both `light` and `dark` unless the user asked for one: most readers'
+systems choose for them. With both, every placement holds two drawings, the
+report follows the reader's system setting, and the runtime adds a **Dark mode**
+button whose choice is remembered for that report. With one theme the report has
+that drawing only and nothing to switch. Without `themes` the charts are drawn
+for the page stored in each asset, which is white.
+
+- `background` is the color directly behind the chart: the page, or the card when
+  charts sit on cards. Use the same value as that surface's CSS color. When one
+  chart sits on a different surface from the rest, give its placement
+  `"background": { "dark": "#16293B" }`.
+- `colors` replaces the asset's ten theme colors for that drawing; give all ten.
+  Leave it out and the asset's own are used. Those were chosen for a white page,
+  so a dark theme needs its own: light accents that stay apart from each other
+  and from the background.
+- A color set on a series, point or cell through a Grunt tool is fixed and is the
+  same in every drawing. For a two-theme report leave series colors unset, so
+  each theme's accents color the series in order (`accent1` first), or choose
+  fixed colors that read on both backgrounds and check both drawings.
+
+With one theme, write the page's colors plainly for that theme. With two, the
+report's own CSS must follow the same switch as the charts. Define the page
+colors once as custom properties, and repeat the dark values in both dark blocks:
+
+```css
+:root { --paper: #FFFFFF; --ink: #17212B; }
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-grunt-theme="light"]) { --paper: #0F2233; --ink: #E6EEF2; }
+}
+@media screen {
+  :root[data-grunt-theme="dark"] { --paper: #0F2233; --ink: #E6EEF2; }
+}
+body { background: var(--paper); color: var(--ink); }
+```
+
+The first dark block follows the system setting, also before the runtime has run
+and where scripts are off. The second is the reader's choice: the runtime sets
+`data-grunt-theme` to `light` or `dark` on the root element. `screen` keeps print
+light, where a two-theme report shows its light drawings. Do not write a script
+or a second switch; set colors only through these blocks, so page and charts
+change together.
+
+Each theme costs one more drawing per placement, so assembly takes about twice as
+long, and both drawings count toward the report's size limits.
+
+If assembly stops with "The Grunt service did not draw a chart for the page a
+theme asks for", that Grunt does not support themes yet. Remove `themes` and any
+placement `background`, write the page's CSS for light only (no dark blocks, or
+the page turns dark behind charts drawn for white), deliver that report, and tell
+the user that dark mode needs a newer Grunt service.
 
 ## Verify
 
@@ -218,6 +305,9 @@ files as static snapshots without scripts. Check that:
 - every slot shows its SVG at its native render width and no console errors appear;
 - hover and keyboard focus show value tooltips, and Escape dismisses them;
 - the layout has no horizontal page scroll at the narrowest intended width;
+- with two themes, **Dark mode** changes the page and every chart together, and
+  in each mode all series, labels, the tooltip and a selected mark read clearly
+  on the real background; the print preview is light;
 - no capability token appears in visible text;
 - **Save updated HTML** produces a file that reopens with working charts.
 
@@ -249,8 +339,10 @@ Use the default button style or theme it through `--grunt-control-background`,
 `--grunt-control-hover-background`, `--grunt-control-hover-color`,
 `--grunt-control-focus-ring` and `--grunt-control-radius` on a report ancestor.
 Choose these colors with the document palette and keep readable contrast and a
-visible focus ring. Review the buttons over the actual chart on hover and focus,
-including any dark theme, and confirm that they remain reachable on touch.
+visible focus ring. In a report with two themes, set them in the same blocks as
+the page colors; the runtime has its own defaults for a dark page when you set
+none. Review the buttons over the actual chart on hover and focus in each theme,
+and confirm that they remain reachable on touch.
 Keep the controls clear of important labels and marks. When the top of a chart
 is crowded, reserve room in the document layout, for example with
 `.grunt-chart-frame { padding-block-start: 64px; }`, and check that wrapped
@@ -261,10 +353,15 @@ Use a restrained report palette and keep original series colors and line styles.
 Grunt's default warm hover and dark teal selection are separate reading states.
 Set `--grunt-interaction-accent` on the report to theme both, or override
 `--grunt-interaction-hover` and `--grunt-interaction-selection` independently.
-Set `--grunt-interaction-surface` to the chart paper color. Tooltip background,
-text, muted text and border use `--grunt-tooltip-background`, `--grunt-tooltip-color`,
-`--grunt-tooltip-muted` and `--grunt-tooltip-border`. Check contrast against the
-actual chart, including when surrounding page chrome is dark.
+Tooltip background, text, muted text and border use `--grunt-tooltip-background`,
+`--grunt-tooltip-color`, `--grunt-tooltip-muted` and `--grunt-tooltip-border`.
+`--grunt-interaction-surface` is the chart paper color; a themed placement takes
+it from its theme's `background`, otherwise set it yourself. These are yours to
+choose. Where a themed chart sits on a dark background the built-in defaults are
+a light selection outline and a light tooltip; override them per theme in the
+same blocks as the page colors when the report's palette calls for something
+else. Check a hovered and a selected mark and the tooltip against the actual
+chart in every theme.
 
 Use grouped category values for aligned line plots, precise mark contours for
 bars/slices/cells, and a stronger persistent selection. Let the runtime own those
@@ -306,10 +403,9 @@ in renderer paint order. Use the matching runtime to join their identities to
 data; never substitute bounding-box guesses or inferred labels. Pinned Sankey
 node levels can retain a label without an aggregate when an exact join is absent.
 
-When demonstrating several report themes, render each chart in each chosen
-palette; CSS interaction tokens alone do not change the chart palette. Retain
-matching geometry/data for every rendered variant. Keep the values identical
-across themes.
+CSS interaction tokens do not change a chart's palette: that comes from the page
+it was drawn for. Use `themes` for a light and a dark page (see Light and dark
+pages). Both drawings come from the same commit, so their values match.
 
 For a host page that renders Grunt SVGs itself, use the standalone
 `GruntInteraction.mountInteraction` API from `dist/` and destroy its handle before

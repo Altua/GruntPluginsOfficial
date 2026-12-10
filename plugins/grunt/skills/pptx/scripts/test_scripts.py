@@ -297,8 +297,8 @@ def test_download_chart_unit():
           "parse_svg_metadata: legacy-comment-only SVG reports carrier_found=False")
     check(meta2["asset_id"] == FIXTURE_ASSET_ID, "parse_svg_metadata: legacy comment asset_id correct")
     check(meta2["asset_commit"] == FIXTURE_COMMIT, "parse_svg_metadata: legacy comment asset_commit correct")
-    check(meta2["width"] == 480.0 and meta2["height"] == 270.0,
-          "parse_svg_metadata: viewBox CSS pixels converted to points when width/height attrs absent")
+    check(meta2["width"] == 640.0 and meta2["height"] == 360.0,
+          "parse_svg_metadata: the viewBox is the size in points when width/height attrs are absent")
 
     # -- parse_svg_metadata: no identity at all --------------------------------
     meta3 = dc.parse_svg_metadata(NO_CARRIER_SVG)

@@ -1,6 +1,6 @@
 ---
 name: pptx
-description: For agents that build PowerPoint (.pptx) files programmatically, outside PowerPoint. Inserts Grunt charts and tables into .pptx files as native Grunt objects, using the Grunt MCP server, permanent edit links, exact-placement downloads, batch slide assembly and rendered-deck checks. Not for use inside PowerPoint (Claude for PowerPoint, or any host with Grunt's deck_* tools), where the powerpoint skill applies. Requires a signed-in Grunt MCP connection, which the skill checks first.
+description: For agents that build PowerPoint (.pptx) files programmatically, outside PowerPoint. Inserts Grunt charts and tables, and Grunt agendas (chapter divider slides and a table of contents), into .pptx files as native Grunt objects, using the Grunt MCP server, permanent edit links, exact-placement downloads, batch slide assembly and rendered-deck checks. Not for use inside PowerPoint (Claude for PowerPoint, or any host with Grunt's deck_* tools), where the powerpoint skill applies. Requires a signed-in Grunt MCP connection, which the skill checks first.
 ---
 
 # Grunt charts and tables in .pptx files
@@ -17,6 +17,9 @@ freeze, the deck works offline, and every Grunt add-in user can edit the charts
 without the `FetchWebAssetsOnLoad` flag. When the server offers no native
 placement, use the [SVG fallback](#svg-fallback). Without the add-in every object
 is a static picture. Do not claim native editing unless you tested it in the add-in.
+
+A Grunt agenda (chapter divider slides and a table of contents that Grunt keeps
+up to date) is not an asset and has its own steps: see [Agendas](#agendas).
 
 The helpers live in this skill's `scripts/` folder. In the commands below,
 `<skill-dir>` stands for the absolute path of the folder that contains this
@@ -119,7 +122,12 @@ Do not add LibreOffice's program folder to `PATH`, because it has its own
    inches (a 16:9 slide is 13.333 × 7.5 in). Positions and sizes in CSS pixels
    are inches × 96, rounded: a 7.5 × 4.6 in chart 0.6 in from the left and 1.7 in
    from the top is `x=58&y=163&width=720&height=442`. A table across a
-   widescreen slide is about 12.1 in (1162 px) wide.
+   widescreen slide is about 12.1 in (1162 px) wide. Grunt lays the asset out
+   in points, and one of them is one point on the slide: a 720 px request is a
+   540 pt layout. Labels, lines and margins are set in points and keep their
+   size whatever the rectangle, 11 pt for a default label, like the text
+   beside them on the slide. A smaller rectangle is a tighter chart with the
+   same type, so give a chart with a legend room for both.
 2. **Create the assets** with the Grunt MCP `create_or_update_*` tools. Keep each
    `assetId` and the latest `assetCommit`. When the values come from an Excel
    workbook of the user's, connect the asset to it, whether or not the user
@@ -239,6 +247,89 @@ Do not add LibreOffice's program folder to `PATH`, because it has its own
    deck. Tell the user which renderer you used (LibreOffice results do not prove
    PowerPoint rendering) and whether native editing was tested; a PowerPoint
    render is not a test of editing.
+
+## Agendas
+
+A Grunt agenda is the deck's chapter list, drawn on its agenda slides: a divider
+slide where each chapter starts, and optionally a contents slide. Each of those
+slides holds one agenda object. A chapter object shows the whole list with its own
+chapter highlighted; a table-of-contents object shows the list with nothing
+highlighted. Grunt numbers the chapters by slide order ("1", "2", sub-chapters
+"a", "b"), and once the deck is open in PowerPoint with the Grunt add-in it keeps
+every list current as slides are moved, added or renamed.
+
+An agenda is not an asset. It has no `assetId` and no asset link, it is not made
+with the `create_or_update_*` tools, and it cannot go into an HTML report. It
+needs the Grunt MCP tool `create_agenda_placement`. When the connector does not
+list that tool, write the agenda as ordinary slide text and tell the user it is
+not a Grunt agenda.
+
+Every agenda object lists all the chapters, so the agenda is drawn for the
+finished deck as a whole. Make it last:
+
+1. **Finish the slides.** Build every slide in its final order, the agenda slides
+   included, and leave the same rectangle free on each agenda slide: Grunt keeps
+   a deck's agenda objects at one position. Charts and tables can go in before or
+   in the same insert (step 5).
+2. **Read the deck.**
+
+   ```sh
+   python "<skill-dir>/scripts/agenda_placement.py" outline --pptx skeleton.pptx
+   ```
+
+   It prints the deck arguments of `create_agenda_placement`: slide size, slide
+   count, hidden slides, the deck's theme and a `deckFingerprint` of the slide
+   order. It stops if the deck already holds Grunt agenda objects; such a deck is
+   changed in PowerPoint, with the Grunt add-in.
+3. **Call `create_agenda_placement`** with those arguments unchanged, plus:
+   - `bounds`: the one rectangle, in points from the slide's top-left corner
+     (inches × 72). The list fills it, its rows sharing the height.
+   - `items`: one per agenda slide, with its one-based `slideNumber`. A chapter is
+     `{"slideNumber": 4, "kind": "chapter", "title": "Market"}`; add `"level": 2`
+     or `3` for a sub-chapter and `"responsible"` when the user names one (it is
+     kept, and shown once the user turns that column on in PowerPoint). A contents
+     slide is `{"slideNumber": 2, "kind": "tableOfContents"}`.
+
+   Nothing is saved to the user's Grunt assets. The result lists each object with
+   the `number` Grunt gives its chapter: check them against the plan. A chapter on
+   a hidden slide has no number and is left out of the list, unless a sub-chapter
+   of it is on a slide that shows.
+4. **Download the placement.** Write the result's `placementUrl` to a private file
+   with a file-writing tool, not a shell command, and never put it on a command
+   line or in logs:
+
+   ```sh
+   python "<skill-dir>/scripts/agenda_placement.py" download --url-file private/agenda.url --output assets/agenda.json
+   ```
+
+   The link works for about 15 minutes; after that, call the tool again. For a
+   Grunt other than the cloud service, add the same `--trust-origin <origin>` as
+   for asset links (Workflow, step 4).
+5. **Insert it** with one manifest entry, alongside any chart placements. It takes
+   no slide or rectangle, because the file names each object's slide:
+
+   ```json
+   [
+     {"agenda": "assets/agenda.json"},
+     {"pptx": "assets/revenue.pptx.json", "slide": 4}
+   ]
+   ```
+
+   `insert_chart.py` places one native shape per agenda slide, with Grunt's own
+   object tags and no `GRUNT-WEB-*` tag. It refuses the entry when slides were
+   added, removed, reordered, hidden or shown since step 2, because every list
+   would then be wrong: go back to step 2. Keep the skeleton without the agenda,
+   so that a changed chapter title or order is a rebuild from it rather than an
+   edit of the finished file.
+6. **Verify** with `render_deck.py`: each agenda slide shows the full list with
+   the right chapter highlighted. `restore_assets.py` inventories assets only, so
+   the agenda appears in the insert result and the render, not in that inventory.
+
+Tell the user what they get. In PowerPoint with the Grunt add-in the shapes are
+live agenda objects, redrawn in the deck's theme when the deck is first opened.
+Without the add-in they are pictures of the list as it was when the deck was
+built, and they do not follow later changes to the slides. A deck takes one
+agenda of at most 60 agenda objects, one to a slide.
 
 ## SVG fallback
 

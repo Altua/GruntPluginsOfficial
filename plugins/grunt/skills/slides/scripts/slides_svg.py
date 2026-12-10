@@ -15,8 +15,8 @@ contains no link or token and is safe to upload to a deck. Diagnostics contain n
 """
 
 import argparse
+import importlib
 import json
-import math
 import re
 import shutil
 import sys
@@ -39,9 +39,6 @@ POINTS_PER_CSS_PX = 0.75
 # Slides refuses inline drawings over 52 KB; uploads have room, but a chart this large is unusual.
 LARGE_SVG_BYTES = 2 * 1024 * 1024
 
-# Grunt writes unitless lengths in points (see above); explicit absolute units are converted.
-POINTS_PER_UNIT = {"": 1.0, "pt": 1.0, "px": 0.75, "in": 72.0, "cm": 72 / 2.54, "mm": 72 / 25.4, "pc": 12.0}
-LENGTH = re.compile(r"\s*\+?(\d*\.?\d+(?:[eE][+-]?\d+)?)\s*(pt|px|in|cm|mm|pc)?\s*")
 CSS_URL = re.compile(r"url\(\s*(['\"]?)(.*?)\1\s*\)", re.IGNORECASE)
 
 CLASS_RULE = re.compile(r"\.(-?[A-Za-z_][\w-]*)\s*\{([^{}]*)\}")
@@ -159,29 +156,12 @@ def make_slides_safe(svg_bytes):
 
 
 def svg_size(root):
-    """Width and height in points. Unitless lengths are points, as Grunt writes them; pt, px, in, cm,
-    mm and pc convert. A missing or relative side comes from the viewBox's aspect ratio."""
-    def points(value):
-        match = LENGTH.fullmatch(value or "")
-        return float(match.group(1)) * POINTS_PER_UNIT[match.group(2) or ""] if match else None
-
-    def usable(value):
-        return value is not None and math.isfinite(value) and value > 0
-
-    width, height = points(root.get("width")), points(root.get("height"))
-    if usable(width) and usable(height):
-        return width, height
+    """Width and height in points, read as the pptx skill's helpers read them. None for both when the SVG
+    states no usable size."""
     try:
-        box = [float(value) for value in (root.get("viewBox") or "").replace(",", " ").split()]
+        return load_pptx_script("pptx_validation").svg_dimensions_points(root)
     except ValueError:
-        box = []
-    if len(box) != 4 or not (usable(box[2]) and usable(box[3])):
         return None, None
-    if usable(width):
-        return width, width * box[3] / box[2]
-    if usable(height):
-        return height * box[2] / box[3], height
-    return box[2], box[3]
 
 
 def slide_pixels(points):
@@ -189,14 +169,19 @@ def slide_pixels(points):
     return int(points * SLIDE_PX_PER_POINT + 0.5)
 
 
-def load_downloader():
-    if not (DOWNLOADER_DIR / "download_chart.py").is_file():
-        print(json.dumps({"error": "The pptx skill's scripts/download_chart.py was not found next to this skill. "
+def load_pptx_script(name):
+    """A module of the pptx skill's scripts, which this skill builds on."""
+    if not (DOWNLOADER_DIR / f"{name}.py").is_file():
+        print(json.dumps({"error": f"The pptx skill's scripts/{name}.py was not found next to this skill. "
                                    "Install the whole Grunt plugin."}))
         sys.exit(1)
-    sys.path.insert(0, str(DOWNLOADER_DIR))
-    import download_chart  # noqa: E402 - located at runtime
-    return download_chart
+    if str(DOWNLOADER_DIR) not in sys.path:
+        sys.path.insert(0, str(DOWNLOADER_DIR))
+    return importlib.import_module(name)
+
+
+def load_downloader():
+    return load_pptx_script("download_chart")
 
 
 def main():

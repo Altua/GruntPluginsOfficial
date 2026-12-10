@@ -29,6 +29,12 @@ loads them like any saved Grunt deck, with no download on first open. Each objec
 becomes its own shape at the file's svgBounds (points, final slide position).
 They get no GRUNT-WEB-REVISION-POLICY: a native shape is a snapshot of its commit.
 
+An agenda placement (manifest entry {"agenda": FILE}, FILE written by agenda_placement.py
+download) is a deck's whole Grunt agenda: one native shape per agenda slide, each on the
+slide the file names. A Grunt agenda is not an asset, so these shapes carry the add-in's
+object tags and no GRUNT-WEB-* tag at all. The entry is refused when the deck's slides are
+not the ones the agenda was drawn for.
+
 v2 fix (P0 finding, design doc §2.3): the PRIOR version of this script stripped
 the SVG's `<!-- assetId:...,commitId:... -->` comment before embedding it into the
 pptx, on the theory that ElementTree needed "clean" XML to parse dimensions from.
@@ -116,8 +122,9 @@ import tempfile
 # `python -I` leaves the script's own folder off sys.path; the helpers import each other.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pptx_validation import (validate_ppt_svg, fit_placement, svg_viewport, svg_dimensions_points,
-                             validate_native_placement, placeholder_geometry_problems,
+                             validate_native_placement, validate_agenda_placement, placeholder_geometry_problems,
                              placeholder_geometry_report)
+from agenda_placement import deck_state, existing_agenda_error
 
 
 # ---------------------------------------------------------------------------
@@ -849,6 +856,50 @@ def _prepare_native(prs, index, slide_index, path, allowed_origins):
     return shapes
 
 
+def _prepare_agenda(prs, index, path):
+    """One prepared shape per agenda object of an agenda_placement.py download file, each on its own slide."""
+    again = "Run agenda_placement.py outline on this deck, call create_agenda_placement again and download it."
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+        objects = validate_agenda_placement(document)
+    except ValueError as error:
+        raise ValueError(f"Placement {index}: {error} Download it again with agenda_placement.py download.") from None
+    state, deck = deck_state(prs), document["deck"]
+    if state["agenda_slides"]:
+        raise ValueError(f"Placement {index}: {existing_agenda_error(state['agenda_slides'])}")
+    # Every agenda object lists the chapters by the deck's slide order, so the drawings are only right for the
+    # slides they were drawn for. Other edits to the deck do not matter.
+    same_size = all(abs(deck[name] - state[key]) < 0.01 for name, key in (("slideWidth", "slide_width"),
+                                                                        ("slideHeight", "slide_height")))
+    if deck["slideCount"] != state["slide_count"] or not same_size:
+        raise ValueError(f"Placement {index}: the agenda was drawn for {deck['slideCount']} slides of "
+                         f"{deck['slideWidth']:g} x {deck['slideHeight']:g} pt, and this deck has "
+                         f"{state['slide_count']} of {state['slide_width']:g} x {state['slide_height']:g} pt. " + again)
+    if deck.get("fingerprint") is not None and deck["fingerprint"] != state["fingerprint"]:
+        raise ValueError(f"Placement {index}: the deck's slides were added, removed, reordered, hidden or shown "
+                         "since the agenda was drawn, so its chapter lists no longer match. " + again)
+    shapes = []
+    for item in sorted(objects, key=lambda item: item["slideNumber"]):
+        points = [item["svgBounds"][key] for key in ("x", "y", "width", "height")]
+        left, top, width, height = (value / 72 for value in points)
+        if _beyond_slide(prs, left, top, width, height):
+            raise ValueError(f"Placement {index}: the agenda on slide {item['slideNumber']} extends beyond the "
+                             "slide. Call create_agenda_placement again with bounds inside the slide.")
+        # The add-in's own object tags only: an agenda has no asset, so no GRUNT-WEB-* tag may name one.
+        tags = {"GRUNT-PAGEOBJECT": item["pageObjectKey"]}
+        for tag, field in NATIVE_PAYLOAD_TAGS:
+            if item.get(field) is not None and tag != "GRUNT-X-DATASERVICE":
+                tags.update(chunk_tag_value(tag, item[field]))
+        inches = dict(zip(("left", "top", "width", "height"), (round(v, 4) for v in (left, top, width, height))))
+        key = item["pageObjectKey"].lower()
+        info = {"slide": item["slideNumber"] - 1, "agenda": True, "kind": item["kind"], "number": item.get("number"),
+                "page_object_key": key, "object_type": item["objectType"], "shape_name": f"Grunt object {key}",
+                "position": f'{inches["left"]}" x {inches["top"]}"', "size": f'{inches["width"]}" x {inches["height"]}"',
+                "placement_inches": inches}
+        shapes.append((item["svg"].encode("utf-8"), tags, info, tuple(round(v * 12700) for v in points)))
+    return shapes
+
+
 def _deck_native_objects(prs):
     """(slide, page object key, asset id, placed with other objects) of the native shapes already in the
     deck. Several native shapes of one asset on one slide are one placement, such as a chart and its legend.
@@ -918,7 +969,18 @@ def insert_charts(pptx, output, placements, *, base_dir=Path('.'), trusted_origi
             assets.setdefault(asset_id, slide_index)
             if together:
                 assets_with_others.add(asset_id)
+    agenda_entries = 0
     for index, placement in enumerate(placements):
+        if isinstance(placement, dict) and "agenda" in placement:
+            if set(placement) != {"agenda"} or not isinstance(placement["agenda"], str) or not placement["agenda"]:
+                raise ValueError(f"Placement {index}: an agenda placement takes only agenda, a local file path; "
+                                 "its slides and rectangle come from the downloaded file.")
+            agenda_entries += 1
+            if agenda_entries > 1:
+                raise ValueError(f"Placement {index}: a deck has one Grunt agenda, so a manifest takes one agenda "
+                                 "placement. Put every chapter and table of contents in one create_agenda_placement call.")
+            prepared.extend(_prepare_agenda(prs, index, Path(base_dir) / placement["agenda"]))
+            continue
         native = isinstance(placement, dict) and "pptx" in placement
         if native and set(placement) != {"pptx", "slide"}:
             raise ValueError(f"Placement {index}: a native placement takes only pptx and slide; its rectangle comes "
@@ -1041,8 +1103,8 @@ def main():
     )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--svg", help="Path to one plain Grunt SVG")
-    source.add_argument("--manifest", help="JSON array of SVG and native ({\"pptx\": FILE, \"slide\": N}) placements; "
-                                           "loads and saves the PPTX once")
+    source.add_argument("--manifest", help="JSON array of SVG, native ({\"pptx\": FILE, \"slide\": N}) and agenda "
+                                           "({\"agenda\": FILE}) placements; loads and saves the PPTX once")
     parser.add_argument("--fit", choices=("contain", "exact"), default="contain")
     parser.add_argument("--preview-dir", help="Optional final-size PNG previews at 144 dpi and token-free diagnostics")
     parser.add_argument("--pptx", required=True, help="Path to input PPTX")
