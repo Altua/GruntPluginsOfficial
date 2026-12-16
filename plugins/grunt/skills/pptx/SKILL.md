@@ -14,9 +14,12 @@ tagged with its Grunt asset ID, pinned commit and permanent edit link. By defaul
 each one also carries the Grunt add-in's own object tags, so the deck opens like
 one the add-in saved: nothing is downloaded on first open, so large decks do not
 freeze, the deck works offline, and every Grunt add-in user can edit the charts
-without the `FetchWebAssetsOnLoad` flag. When the server offers no native
-placement, use the [SVG fallback](#svg-fallback). Without the add-in every object
-is a static picture. Do not claim native editing unless you tested it in the add-in.
+without the `FetchWebAssetsOnLoad` flag. Naming the destination slide when
+downloading (workflow step 5) helps the add-in reuse the drawing. A Grunt agenda
+is still redrawn on first open. When the server offers
+no native placement, use the [SVG fallback](#svg-fallback). Without the add-in
+every object is a static picture. Do not claim native editing unless you tested
+it in the add-in.
 
 A Grunt agenda (chapter divider slides and a table of contents that Grunt keeps
 up to date) is not an asset and has its own steps: see [Agendas](#agendas).
@@ -137,41 +140,9 @@ Do not add LibreOffice's program folder to `PATH`, because it has its own
    same deck; mint a new one for a different deck. Its `assetUrl` is the
    permanent JSON manifest source, pinned to the commit current when it was
    minted, so mint links after the asset is final.
-4. **Download each placement.** Append `&x=<px>&y=<px>&width=<px>&height=<px>`
-   to the `assetUrl` and write it to a private file with a file-writing tool, not
-   a shell command — never put the URL on a command line or in logs:
-
-   ```sh
-   python "<skill-dir>/scripts/download_chart.py" --format pptx --url-file private/revenue.url --output assets/revenue.pptx.json
-   ```
-
-   The helpers trust asset links on `https://assets.grunt.io`, the asset address
-   of Grunt's cloud service. When the `assetUrl` is on another origin, as with a
-   Grunt the organization runs itself or a test environment, ask the user once
-   to confirm that it is their Grunt's asset address. Then add
-   `--trust-origin <origin>` (`https://host` or `https://host:port`), here and
-   in step 6. If the download then stops because the manifest's delivery link
-   is outside the trusted origins, that Grunt delivers from a separate host: ask
-   the user for that delivery origin, which their Grunt administrator has, and
-   add `--trust-delivery-origin <origin>` to the download as well. Never add an
-   origin only because it appears in a link or a response.
-
-   The helper follows the manifest's `links.pptx.href` unchanged, checks HTTPS,
-   response types, redirects, size and identity, deletes the URL file after
-   reading it, and prints no tokens or chart data. It reports each object's type
-   and slide rectangle in inches and the SVG `font_families`; confirm both match
-   the plan. One asset can return several objects (for example a chart and its
-   legend); each becomes its own shape. Every placement of an asset, including a
-   repeat on another slide, needs its own download at its own position. Place an
-   asset at most once per slide, and an asset with several objects at most once
-   per deck, counting its other versions and duplicates: the add-in can bind a
-   repeated legend to another chart. For another copy, create a new asset (a
-   duplicate keeps the original's object keys). If the helper reports no
-   `links.pptx` (an older server), or the native download fails with any HTTP
-   error (a 404 for an asset too large for a native placement, another status
-   from an asset host that cannot place assets yet), use the
-   [SVG fallback](#svg-fallback) for that asset and tell the user.
-5. **Prepare the deck skeleton** (the user's template, or python-pptx). Leave the
+4. **Prepare the deck skeleton** (the user's template, or python-pptx), with
+   every slide a chart or table goes on, before you download: the download reads
+   each slide's theme font from it. Leave the
    chart rectangles empty. python-pptx cannot duplicate a slide, so build a new
    slide from its layout rather than copying an existing one. If you do copy a
    slide's XML, give the copy its own copy of every part it points to except the
@@ -189,6 +160,51 @@ Do not add LibreOffice's program folder to `PATH`, because it has its own
    PowerPoint then draws the placeholder at the slide's top-left corner or with
    no size, while LibreOffice and python-pptx still show it where the layout
    puts it. `insert_chart.py` stops on such placeholders and names each one.
+5. **Download each placement.** Append `&x=<px>&y=<px>&width=<px>&height=<px>`
+   to the `assetUrl` and write it to a private file with a file-writing tool, not
+   a shell command — never put the URL on a command line or in logs. Name the
+   deck skeleton and the zero-based slide the placement goes on:
+
+   ```sh
+   python "<skill-dir>/scripts/download_chart.py" --format pptx --url-file private/revenue.url --output assets/revenue.pptx.json --deck skeleton.pptx --slide 0
+   ```
+
+   With `--deck` and `--slide` the helper requests the slide's theme body font,
+   falling back to Arial when the body fonts are blank. This lets the server
+   lay out text without its own font the same way as the add-in. If the server
+   substitutes a font, the add-in can still redraw the object on first open.
+
+   The helpers trust asset links on `https://assets.grunt.io`, the asset address
+   of Grunt's cloud service. When the `assetUrl` is on another origin, as with a
+   Grunt the organization runs itself or a test environment, ask the user once
+   to confirm that it is their Grunt's asset address. Then add
+   `--trust-origin <origin>` (`https://host` or `https://host:port`), here and
+   in step 6. If the download then stops because the manifest's delivery link
+   is outside the trusted origins, that Grunt delivers from a separate host: ask
+   the user for that delivery origin, which their Grunt administrator has, and
+   add `--trust-delivery-origin <origin>` to the download as well. Never add an
+   origin only because it appears in a link or a response.
+
+   The helper follows the manifest's `links.pptx.href` unchanged, checks HTTPS,
+   response types, redirects, size and identity, deletes the URL file after
+   reading it, and prints no tokens or chart data. It reports each object's type
+   and slide rectangle in inches and the SVG `font_families`; confirm both match
+   the plan. It also reports the `theme_font` in the delivery link and whether
+   every object came with a `render_hash` for the add-in to compare with its
+   drawing. If `theme_font` is null or `render_hash` is false, tell the user
+   which detail is missing and that PowerPoint may prompt to save on first open.
+   Report an unchanged first open only after observing it in PowerPoint with Grunt.
+   One asset can return several objects (for example a chart and its
+   legend); each becomes its own shape. Every placement of an asset, including a
+   repeat on another slide, needs its own download at its own position. Place an
+   asset at most once per slide, and an asset with several objects at most once
+   per deck, counting its other versions and duplicates: the add-in can bind a
+   repeated legend to another chart. For another copy, create a new asset (a
+   duplicate keeps the original's object keys). If the helper reports no
+   `links.pptx` (an older server), or the native download fails with any HTTP
+   error (a 404 for an asset too large for a native placement, another status
+   from an asset host that cannot place assets yet), use the
+   [SVG fallback](#svg-fallback) for that asset and tell the user.
 6. **Insert all assets in one operation.** Write a placements manifest; paths are
    relative to the manifest and slides are zero-based. The rectangle comes from
    the download, so entries take no position or size:
@@ -210,7 +226,7 @@ Do not add LibreOffice's program folder to `PATH`, because it has its own
    fields, off-slide rectangles and invalid indexes are rejected — re-download
    to move or resize, rather than bypassing validation.
 
-   For assets from a Grunt other than the cloud service (step 4), pass the
+   For assets from a Grunt other than the cloud service (step 5), pass the
    same `--trust-origin <origin>`:
 
    ```sh
@@ -240,7 +256,7 @@ Do not add LibreOffice's program folder to `PATH`, because it has its own
    cannot render it, the helper stops rather than fall back: the recipient's
    PowerPoint would fail too, so fix the deck. `--renderer libreoffice` skips
    PowerPoint. When it lists `placeholder_problems`, PowerPoint will not draw
-   those placeholders where their layout puts them: fix each one as step 5
+   those placeholders where their layout puts them: fix each one as step 4
    says, even when the render looks right, and render again.
 
    Build and check one chart slide and one table slide before scaling up a large
@@ -304,7 +320,7 @@ finished deck as a whole. Make it last:
 
    The link works for about 15 minutes; after that, call the tool again. For a
    Grunt other than the cloud service, add the same `--trust-origin <origin>` as
-   for asset links (Workflow, step 4).
+   for asset links (Workflow, step 5).
 5. **Insert it** with one manifest entry, alongside any chart placements. It takes
    no slide or rectangle, because the file names each object's slide:
 
@@ -367,9 +383,10 @@ fixed values, when no range in the workbook holds the asset's values (see
 "Values the workbook does not hold" below), or when the steps below cannot
 connect it.
 
-When the workbook is saved, Grunt in PowerPoint on that computer then shows that
-the object has new data, and the user applies it with Update (or Update all in
-the Data Connection Manager). Grunt does not redraw it on its own.
+Saving the workbook does not change the deck: Grunt in PowerPoint on that
+computer shows that the object has new data, and the user applies it with Update
+(or Update all in the Data Connection Manager), or you do with `deck_update_data`
+(see "Updating a connected deck" below).
 
 1. **Use the workbook's full path on the user's computer**, such as
    `C:\Users\name\Documents\Sales.xlsx`. A path in a sandbox or cloud workspace,
@@ -394,9 +411,10 @@ the Data Connection Manager). Grunt does not redraw it on its own.
    takes effect only when the deck is opened in PowerPoint, on the computer
    where the workbook is, with a Grunt add-in that supports web assets: it
    imports the picture as a Grunt object, and from then on shows when a saved
-   workbook has new data, which the user applies with Update. Until then the
-   object is a static picture. Unless you opened the deck in PowerPoint with
-   Grunt yourself, say that you have not seen it update. Moving or renaming the
+   workbook has new data, which the user applies with Update, or you do with
+   `deck_update_data`. Until then the object is a static picture. Unless you
+   opened the deck in PowerPoint with Grunt yourself, say that you have not seen
+   it update. Moving or renaming the
    workbook breaks the connection; Grunt's Data
    Connection Manager in PowerPoint can point it at the new place. Say which
    assets are connected, to which workbook, and which are not, and why.
@@ -438,6 +456,51 @@ original's path yourself.
 Never send `dataImportDefinition` without `filePath` or `workbookUrl`: the server
 refuses it rather than make an asset that only looks connected.
 
+**Updating a connected deck.** When the user asks to update, refresh or sync a
+deck's connected charts and tables, the new data is applied in PowerPoint, to the
+deck open there.
+
+- The deck has to be open in the user's PowerPoint with Grunt. If it is not, open
+  it there when you can run programs on the user's computer, or ask the user to.
+- Call `deck_get_context`, pick the deck by name, and call `deck_update_data` with
+  its `documentToken`. Without `slideNumber` it updates every connected object in
+  the presentation; with `slideNumber` alone, every one on that slide; with
+  `slideNumber` and `objectKeys` from `deck_read_slide`, those objects and every
+  other object connected to the same workbook range. Grunt reads each workbook on
+  the user's computer, as it is open in Excel or else as last saved, and updates
+  the objects in one undo step, keeping their formatting. The result lists the
+  objects updated, already current, and not updated with why. A workbook on a
+  network share, or one that can contain macros (`.xlsm`, `.xlsb`, `.xls`), is
+  read only while it is open in Excel.
+- The update is in the open presentation; the .pptx file has it once the user
+  saves it in PowerPoint. Text written from the old values, such as a title,
+  stays as it was until you change it with `deck_set_text`.
+- A `create_or_update_*` call changes the asset, not a deck built from it (see
+  "Refreshing the asset" below).
+- If the Grunt tools have no `deck_update_data`, or the add-in answers
+  `desktop_unsupported_command`, ask the user to press Update (or Update all in
+  the Data Connection Manager) in PowerPoint and save the deck.
+
+**Refreshing the asset.** When the workbook has new values or new rows, or has
+moved, update the asset itself, which works outside PowerPoint too. Read the
+range again, header row and new rows included (steps 1 and 2 above, or
+`register_local_excel_connection` for a copy), and call the asset's
+`create_or_update_*` tool with its `assetId`, those values as `data` (for a
+table, `cells.values`) and a `dataImportDefinition` with the workbook's
+`filePath` and the range they fill. Without the `dataImportDefinition` the tool
+refuses new values for a connected asset. The asset stays connected, now to
+that range.
+
+A deck keeps the version it was built with. For new values, use
+`deck_update_data` on the current deck. For rows outside the connected range,
+extend the range in Grunt's Data Connection Manager before updating.
+
+If a new placement is needed, mint a fresh edit link and download it again.
+`insert_chart.py` cannot replace a placed asset. Rebuilding from the skeleton
+omits **all** later edits, including those on unrelated slides. Write the
+rebuilt deck to a new, unused path, keep the edited deck intact and tell the
+user which changes the new copy leaves out.
+
 ## Sizing rules
 
 Ask Grunt to lay out each asset at its real placement size so labels, ticks and
@@ -448,13 +511,19 @@ downloads of the same pinned commit. Matching aspect ratio alone is not enough.
 
 ## Fonts and colors
 
-Fonts inside the SVG do not follow the slide theme. Grunt sets them in the SVG's
-`<style>` rules, which `download_chart.py` reports as `font_families`; PowerPoint
-substitutes families the viewer has not installed. Production charts currently
-render axis and legend text in Noto Sans TC, which many PCs lack. Data-label
+Grunt sets the fonts in the SVG's `<style>` rules, which `download_chart.py`
+reports as `font_families`; PowerPoint substitutes families the viewer has not
+installed. Text with no font of its own, such as axis and legend text, is drawn
+in the asset's default font, which for an asset made with the Grunt tools is
+the server's stand-in, Noto Sans TC. Many PCs lack it. A native download with
+`--deck` and `--slide` replaces the stand-in with the slide's theme font, on a
+server that supports it (`theme_font` in the helper's report); the SVG fallback
+keeps the stand-in. When the server does not have the theme font (check
+`get_rendering_fonts`), it draws a substitute, and the add-in redraws the object
+on first open. Data-label
 `style` tokens (for example `"style": "Segoe UI"` on `segmentLabels`) and
-`settings.font.fontFamily` on tables do set the family; axis and legend text
-keep the default. Check the rendered slide and tell the user about any
+`settings.font.fontFamily` on tables set a family of their own, which the theme
+font does not replace. Check the rendered slide and tell the user about any
 substitution that matters. Before choosing a brand font, check it against the
 `get_rendering_fonts` list from the connection check; the renderer substitutes
 families it lacks and reports them as warnings. Prefer families that are also
