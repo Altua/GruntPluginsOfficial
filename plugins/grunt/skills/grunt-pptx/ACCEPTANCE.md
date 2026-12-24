@@ -15,7 +15,9 @@
   verify its identity and original bytes.
 - Test Office add-in open/edit/save/reopen before claiming native editing, including
   that native shapes keep their positions. Record compound-object limitations
-  separately from static SVG appearance.
+  separately from static SVG appearance. Only report an unchanged first open
+  after observing it in PowerPoint with Grunt. A theme font and render hash
+  alone cannot confirm the result.
 - For an asset kept connected to Excel, confirm with `inspect_object`
   (`dataStructure: "Source"`) that `dataConnection.filePath` names the workbook
   on the user's computer, not a sandbox copy. Record whether a refresh from the

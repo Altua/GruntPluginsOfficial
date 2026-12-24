@@ -3,7 +3,7 @@
 Claude Slides deck.
 
 Read the source URL from stdin or --url-file; never put links in argv. The download itself is
-the pptx skill's download_chart.py (HTTPS only, allowlisted origins, no redirects, size and identity
+the grunt-pptx skill's download_chart.py (HTTPS only, allowlisted origins, no redirects, size and identity
 checks), which must sit next to this skill in the same plugin.
 
 Slides stores an uploaded SVG without its <style> blocks, comments and embedded images, and
@@ -25,7 +25,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DOWNLOADER_DIR = HERE.parent.parent / "pptx" / "scripts"
+DOWNLOADER_DIR = HERE.parent.parent / "grunt-pptx" / "scripts"
 
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
@@ -156,7 +156,7 @@ def make_slides_safe(svg_bytes):
 
 
 def svg_size(root):
-    """Width and height in points, read as the pptx skill's helpers read them. None for both when the SVG
+    """Width and height in points, read as the grunt-pptx skill's helpers read them. None for both when the SVG
     states no usable size."""
     try:
         return load_pptx_script("pptx_validation").svg_dimensions_points(root)
@@ -170,9 +170,9 @@ def slide_pixels(points):
 
 
 def load_pptx_script(name):
-    """A module of the pptx skill's scripts, which this skill builds on."""
+    """A module of the grunt-pptx skill's scripts, which this skill builds on."""
     if not (DOWNLOADER_DIR / f"{name}.py").is_file():
-        print(json.dumps({"error": f"The pptx skill's scripts/{name}.py was not found next to this skill. "
+        print(json.dumps({"error": f"The grunt-pptx skill's scripts/{name}.py was not found next to this skill. "
                                    "Install the whole Grunt plugin."}))
         sys.exit(1)
     if str(DOWNLOADER_DIR) not in sys.path:
