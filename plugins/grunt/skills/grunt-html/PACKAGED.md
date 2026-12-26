@@ -1,4 +1,4 @@
-# Packaged workflow of the html skill
+# Packaged workflow of the `grunt-html` skill
 
 The skill includes its matching browser runtimes (`dist/`) and a bundled CLI
 (`scripts/report.mjs`, with its dependencies in `scripts/vendor/`). Use Node 22.22

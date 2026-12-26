@@ -17,4 +17,4 @@ Grunt-owned components require separate written permission from Grunt AS,
 except as permitted by applicable law.
 
 Third-party components are governed by their respective licenses. Notices
-for bundled HTML components are in skills/html/THIRD-PARTY-NOTICES.txt.
+for bundled HTML components are in skills/grunt-html/THIRD-PARTY-NOTICES.txt.

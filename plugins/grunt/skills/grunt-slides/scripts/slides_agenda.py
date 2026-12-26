@@ -3,7 +3,7 @@
 
 A Grunt agenda is not an asset. The Grunt MCP tool create_agenda_placement draws the deck's whole agenda, one
 picture per agenda slide, and returns a short-lived link. Read that link from stdin or --url-file; never put it
-in argv. The download is the pptx skill's agenda_placement.py (HTTPS only, allowlisted origins, no redirects,
+in argv. The download is the grunt-pptx skill's agenda_placement.py (HTTPS only, allowlisted origins, no redirects,
 size and identity checks), which must sit next to this skill in the same plugin.
 
 One SVG is written per agenda slide, changed as slides_svg.py changes a chart so that Slides keeps its text
@@ -30,7 +30,7 @@ ALT_MARKER = re.compile(r"\[grunt-agenda:v1\.[A-Za-z0-9_-]{1,2048}\]\Z")
 def load_agenda_helper():
     downloader = slides_svg.load_downloader()
     if not (slides_svg.DOWNLOADER_DIR / "agenda_placement.py").is_file():
-        downloader.fail("The pptx skill's scripts/agenda_placement.py was not found next to this skill. "
+        downloader.fail("The grunt-pptx skill's scripts/agenda_placement.py was not found next to this skill. "
                         "Install the whole Grunt plugin.")
     import agenda_placement  # noqa: E402 - located at runtime, beside download_chart.py
     return downloader, agenda_placement
